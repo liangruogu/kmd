@@ -1,10 +1,11 @@
-use crate::ir::{BlockElement, InlineElement, KmdDocument};
+use crate::ir::{Alignment, BlockElement, InlineElement, KmdDocument};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 pub fn compile(markdown: &str) -> KmdDocument {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
+    options.insert(Options::ENABLE_TABLES);
 
     let parser = Parser::new_ext(markdown, options);
     let mut document = KmdDocument::default();
@@ -40,7 +41,11 @@ pub fn compile(markdown: &str) -> KmdDocument {
                     | Tag::BlockQuote(_)
                     | Tag::CodeBlock(_)
                     | Tag::List(_)
-                    | Tag::Item => {
+                    | Tag::Item
+                    | Tag::Table(_)
+                    | Tag::TableHead
+                    | Tag::TableRow
+                    | Tag::TableCell => {
                         if let Some(Container::Inline(_, Context::Paragraph)) = stack.last() {
                             // If the parent is ListItem or BlockQuote, close the paragraph.
                             if stack.len() >= 2 {
@@ -81,6 +86,34 @@ pub fn compile(markdown: &str) -> KmdDocument {
                     Tag::Item => {
                         stack.push(Container::Block(vec![], Context::ListItem));
                     }
+                    Tag::Table(alignments) => {
+                        let aligns = alignments
+                            .into_iter()
+                            .map(|a| match a {
+                                pulldown_cmark::Alignment::None => Alignment::None,
+                                pulldown_cmark::Alignment::Left => Alignment::Left,
+                                pulldown_cmark::Alignment::Center => Alignment::Center,
+                                pulldown_cmark::Alignment::Right => Alignment::Right,
+                            })
+                            .collect();
+                        stack.push(Container::TableBuilder {
+                            headers: vec![],
+                            rows: vec![],
+                            alignments: aligns,
+                            in_head: false,
+                        });
+                    }
+                    Tag::TableHead => {
+                        if let Some(Container::TableBuilder { in_head, .. }) = stack.last_mut() {
+                            *in_head = true;
+                        }
+                    }
+                    Tag::TableRow => {
+                        stack.push(Container::TableRow(vec![]));
+                    }
+                    Tag::TableCell => {
+                        stack.push(Container::Inline(vec![], Context::TableCell));
+                    }
                     Tag::Strong => {
                         check_implicit_paragraph(&mut stack);
                         stack.push(Container::Inline(vec![], Context::Bold));
@@ -119,18 +152,29 @@ pub fn compile(markdown: &str) -> KmdDocument {
                 | TagEnd::CodeBlock
                 | TagEnd::List(_)
                 | TagEnd::Item
+                | TagEnd::Table
+                | TagEnd::TableRow
+                | TagEnd::TableCell
                 | TagEnd::Strong
                 | TagEnd::Emphasis
                 | TagEnd::Link
                 | TagEnd::Image => {
                     // Check if we need to close an implicit paragraph first
                     // e.g. End(Item) called, but we have Paragraph on top
-                    if matches!(tag, TagEnd::Item | TagEnd::BlockQuote(_)) {
+                    if matches!(
+                        tag,
+                        TagEnd::Item | TagEnd::BlockQuote(_) | TagEnd::TableCell
+                    ) {
                         if let Some(Container::Inline(_, Context::Paragraph)) = stack.last() {
                             close_node(&mut stack);
                         }
                     }
                     close_node(&mut stack);
+                }
+                TagEnd::TableHead => {
+                    if let Some(Container::TableBuilder { in_head, .. }) = stack.last_mut() {
+                        *in_head = false;
+                    }
                 }
                 _ => {}
             },
@@ -155,6 +199,7 @@ enum Context {
     Italic,
     Link(String),
     Image(String), // URL
+    TableCell,
 }
 
 enum Container {
@@ -163,6 +208,13 @@ enum Container {
     ListItems(Vec<Vec<BlockElement>>, bool), // items, ordered
     Inline(Vec<InlineElement>, Context),
     TextBuffer(String, Context), // For code blocks
+    TableBuilder {
+        headers: Vec<Vec<InlineElement>>,
+        rows: Vec<Vec<Vec<InlineElement>>>,
+        alignments: Vec<Alignment>,
+        in_head: bool,
+    },
+    TableRow(Vec<Vec<InlineElement>>),
 }
 
 fn check_implicit_paragraph(stack: &mut Vec<Container>) {
@@ -229,6 +281,21 @@ fn close_node(stack: &mut Vec<Container>) {
         (Container::Root(blocks), Container::ListItems(items, ordered)) => {
             blocks.push(BlockElement::List { ordered, items });
         }
+        (
+            Container::Root(blocks),
+            Container::TableBuilder {
+                headers,
+                rows,
+                alignments,
+                ..
+            },
+        ) => {
+            blocks.push(BlockElement::Table {
+                headers,
+                rows,
+                alignments,
+            });
+        }
 
         (Container::Root(blocks), Container::Block(inner, Context::BlockQuote)) => {
             blocks.push(BlockElement::BlockQuote(inner));
@@ -244,10 +311,45 @@ fn close_node(stack: &mut Vec<Container>) {
         (Container::Block(blocks, _), Container::ListItems(items, ordered)) => {
             blocks.push(BlockElement::List { ordered, items });
         }
+        (
+            Container::Block(blocks, _),
+            Container::TableBuilder {
+                headers,
+                rows,
+                alignments,
+                ..
+            },
+        ) => {
+            blocks.push(BlockElement::Table {
+                headers,
+                rows,
+                alignments,
+            });
+        }
 
         // Handling List Items adding to List
         (Container::ListItems(items, _), Container::Block(blocks, Context::ListItem)) => {
             items.push(blocks);
+        }
+
+        // Table logic
+        (
+            Container::TableBuilder {
+                headers,
+                rows,
+                in_head,
+                ..
+            },
+            Container::TableRow(cells),
+        ) => {
+            if *in_head {
+                *headers = cells;
+            } else {
+                rows.push(cells);
+            }
+        }
+        (Container::TableRow(cells), Container::Inline(inlines, Context::TableCell)) => {
+            cells.push(inlines);
         }
 
         // Handling Inlines inside Inlines

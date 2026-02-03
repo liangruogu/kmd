@@ -48,6 +48,20 @@ pub enum BlockElement {
     BlockQuote(Vec<BlockElement>),
     /// A horizontal rule / thematic break.
     ThematicBreak,
+    /// A table with headers and rows.
+    Table {
+        headers: Vec<Vec<InlineElement>>,
+        rows: Vec<Vec<Vec<InlineElement>>>,
+        alignments: Vec<Alignment>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum Alignment {
+    None,
+    Left,
+    Center,
+    Right,
 }
 
 /// Inline elements represent span-level content that flows within a block.

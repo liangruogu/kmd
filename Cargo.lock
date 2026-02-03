@@ -1092,6 +1092,7 @@ dependencies = [
  "ratatui",
  "ratatui-image",
  "syntect",
+ "walkdir",
 ]
 
 [[package]]

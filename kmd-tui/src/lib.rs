@@ -24,7 +24,14 @@ pub fn run(document: KmdDocument, base_path: Option<PathBuf>) -> anyhow::Result<
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let app = app::App::new(document, base_path);
+    let mut app = app::App::new(document, base_path);
+    
+    // If no document was loaded (empty elements), default to File Picker
+    if app.document.elements.is_empty() {
+        app.mode = app::AppMode::FilePicker;
+        app.scan_current_directory();
+    }
+
     debug::debug_dump_document(&app);
     let res = run_app(&mut terminal, app);
 
@@ -48,7 +55,7 @@ use std::time::Duration;
 fn run_app<B: Backend>(terminal: &mut Terminal<B>, mut app: app::App) -> io::Result<()> {
     loop {
         terminal
-            .draw(|f| renderer::render(f, &app))
+            .draw(|f| renderer::render(f, &mut app))
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
 
         // Use poll with a timeout to allow the loop to continue and redraw
