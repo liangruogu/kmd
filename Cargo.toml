@@ -1,0 +1,7 @@
+[workspace]
+members = ["kmd-core", "kmd-tui", "kmd-cli"]
+resolver = "2"
+
+[profile.release]
+lto = true
+strip = true

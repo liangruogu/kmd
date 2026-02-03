@@ -1,0 +1,14 @@
+[package]
+name = "kmd-tui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ratatui = "0.30"
+crossterm = "0.28"
+anyhow = "1.0"
+kmd-core = { path = "../kmd-core" }
+syntect = "5.3"
+image = "0.25"
+ratatui-image = { version = "10.0", default-features = false, features = ["crossterm", "image-defaults"] }
+open = "5.3.3"
